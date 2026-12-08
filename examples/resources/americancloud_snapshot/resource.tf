@@ -11,7 +11,7 @@ resource "americancloud_vm" "example" {
   vm_package          = "standard-custom"
   vcpu                = 1
   memory_mb           = 2048
-  root_disk_gb        = 25
+  root_disk_gb        = 30
   image               = "ubuntu-24.04-050826" # from list_images
   network             = americancloud_isolated_network.example.id
   subscription_period = "hourly"

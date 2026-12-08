@@ -6,6 +6,35 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-08
+
+Tracks `americancloud-sdk-go` 1.10.1 and API 1.10.1. No resource, data source
+or attribute is added, removed or renamed. No change forces a replacement.
+
+### Changed
+
+- `americancloud-sdk-go` 1.8.0 → 1.10.1.
+- `americancloud_vm`: the description of `root_disk_gb` now points to the
+  minimum of the VM package (`min_root_disk_gb` of the
+  `americancloud_vm_package` data source). The text said 25 GB before, which
+  is not correct for each package.
+- The examples use a root disk of 30 GB, the minimum of the current VM
+  packages. They used 25 GB before.
+- API answers that are different in this version. An `apply` shows the status
+  and the message of the API:
+  - `americancloud_vm`, `americancloud_block_storage` and
+    `americancloud_public_ip`: a create, or a VM resize, gets a `409` with
+    `code` `resource_limit_reached` when the request does not fit the
+    resource limit of the account. The same request gets the same answer.
+    Contact support to raise the limit, or remove resources that the account
+    no longer uses.
+  - `americancloud_vm` and `americancloud_kubernetes_cluster`: a create gets
+    a `400` with `code` `network_not_found` for a network that is not in the
+    account or is in a different region.
+  - `americancloud_egress_rule`: a create or an update gets a `409` with
+    `code` `egress_rule_overlap` when the rule conflicts with a different
+    rule of the network.
+
 ## [0.8.0] - 2026-11-10
 
 Tracks `americancloud-sdk-go` 1.8.0 and API 1.8.0.

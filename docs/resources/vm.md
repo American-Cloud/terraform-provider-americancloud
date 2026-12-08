@@ -30,7 +30,7 @@ resource "americancloud_vm" "example" {
   vm_package          = "standard-custom" # from list_vm_packages
   vcpu                = 1
   memory_mb           = 2048
-  root_disk_gb        = 25
+  root_disk_gb        = 30
   image               = "ubuntu-24.04" # from list_images
   network             = americancloud_isolated_network.example.id
   subscription_period = "hourly"
@@ -52,7 +52,7 @@ resource "americancloud_vm" "reachable" {
   vm_package          = "standard-custom"
   vcpu                = 1
   memory_mb           = 2048
-  root_disk_gb        = 25
+  root_disk_gb        = 30
   image               = "ubuntu-24.04"
   subscription_period = "hourly"
 
@@ -77,7 +77,7 @@ resource "americancloud_vm" "reachable" {
 - `memory_mb` (Number) Memory in MB. Changing it resizes the VM in place (reboots it).
 - `name` (String) VM name. Forces replacement.
 - `region` (String) Region label, e.g. `us-west-0`. Forces replacement.
-- `root_disk_gb` (Number) Root disk size in GB (min 25). Can be grown in place (reboots the VM); shrinking is rejected.
+- `root_disk_gb` (Number) Root disk size in GB. The VM package sets the minimum (`min_root_disk_gb` of the `americancloud_vm_package` data source). Can be grown in place (reboots the VM); shrinking is rejected.
 - `subscription_period` (String) Billing period: `hourly` or `monthly`. Forces replacement.
 - `vcpu` (Number) Number of vCPUs. Changing it resizes the VM in place (reboots it).
 - `vm_package` (String) VM package label (from `list_vm_packages`). Forces replacement.

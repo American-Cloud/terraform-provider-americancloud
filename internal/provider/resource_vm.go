@@ -111,7 +111,7 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 			"vcpu":       schema.Int64Attribute{Required: true, MarkdownDescription: "Number of vCPUs. Changing it resizes the VM in place (reboots it)."},
 			"memory_mb":  schema.Int64Attribute{Required: true, MarkdownDescription: "Memory in MB. Changing it resizes the VM in place (reboots it)."},
 			"root_disk_gb": schema.Int64Attribute{
-				Required: true, MarkdownDescription: "Root disk size in GB (min 25). Can be grown in place (reboots the VM); shrinking is rejected.",
+				Required: true, MarkdownDescription: "Root disk size in GB. The VM package sets the minimum (`min_root_disk_gb` of the `americancloud_vm_package` data source). Can be grown in place (reboots the VM); shrinking is rejected.",
 				Validators: []validator.Int64{int64validator.AtLeast(25)},
 			},
 			"image": schema.StringAttribute{Required: true, MarkdownDescription: "Image label (from `list_images`). Forces replacement.", PlanModifiers: strReplace},
