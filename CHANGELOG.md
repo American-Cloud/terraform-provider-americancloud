@@ -6,6 +6,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- The provider uses `americancloud-sdk-go` 1.11.0. No resource, data source or
+  argument changes.
+
 ## [0.8.1] - 2026-12-08
 
 Tracks `americancloud-sdk-go` 1.10.1 and API 1.10.1. No resource, data source

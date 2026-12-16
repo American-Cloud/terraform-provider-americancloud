@@ -112,6 +112,7 @@ var notExposed = map[string]string{
 	"BlockStorage.GetCostEstimateBlockStorage": "cost preview — not declarable state",
 
 	"Snapshots.RevertSnapshots":          "imperative restore — not declarable state",
+	"Snapshots.CreateSnapshotVM":         "imperative create from a snapshot — candidate for a snapshot_id source on americancloud_vm",
 	"Snapshots.ListSnapshots":            "data-source surface",
 	"Snapshots.GetCostEstimateSnapshots": "cost preview — not declarable state",
 
