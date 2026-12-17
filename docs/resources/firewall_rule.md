@@ -3,12 +3,12 @@
 page_title: "americancloud_firewall_rule Resource - americancloud"
 subcategory: ""
 description: |-
-  An inbound/outbound firewall rule on a public IP. Immutable — any change replaces the rule.
+  An inbound firewall rule on a public IP. For an outbound rule, use americancloud_egress_rule. Immutable — a change to a port, the protocol, the source or the IP replaces the rule.
 ---
 
 # americancloud_firewall_rule (Resource)
 
-An inbound/outbound firewall rule on a public IP. Immutable — any change replaces the rule.
+An inbound firewall rule on a public IP. For an outbound rule, use `americancloud_egress_rule`. Immutable — a change to a port, the protocol, the source or the IP replaces the rule.
 
 ## Example Usage
 
@@ -30,7 +30,6 @@ resource "americancloud_firewall_rule" "ssh" {
   start_port       = "22"
   end_port         = "22"
   source_cidr_list = "0.0.0.0/0"
-  type             = "Ingress"
 }
 ```
 
@@ -47,7 +46,7 @@ resource "americancloud_firewall_rule" "ssh" {
 
 - `end_port` (Number) End of the port range (1–65535). Omit for ICMP/ALL.
 - `start_port` (Number) Start of the port range (1–65535). Omit for ICMP/ALL.
-- `type` (String) Direction: Ingress or Egress. Defaults to Ingress.
+- `type` (String, Deprecated) Deprecated. The rule is always inbound, and the only value is `Ingress`. Omit this attribute. For an outbound rule, use `americancloud_egress_rule`.
 
 ### Read-Only
 

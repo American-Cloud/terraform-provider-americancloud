@@ -100,13 +100,15 @@ func (r *kubernetesClusterResource) Schema(ctx context.Context, _ resource.Schem
 			"control_package": schema.StringAttribute{
 				Optional: true, Computed: true,
 				MarkdownDescription: "Package label for the control-plane nodes. Overrides `package`. When unset, it reads the " +
-					"package of the control-plane nodes, or stays empty when the API does not know it. Forces replacement.",
+					"package of the control-plane nodes, or stays empty when the API does not know it. Use a package of the same tier " +
+					"as the worker nodes: the API refuses two tiers. Forces replacement.",
 				PlanModifiers: pkgModifiers,
 			},
 			"worker_package": schema.StringAttribute{
 				Optional: true, Computed: true,
 				MarkdownDescription: "Package label for the worker nodes. Overrides `package`. When unset, it reads the package " +
-					"of the worker nodes, or stays empty when the API does not know it. Forces replacement.",
+					"of the worker nodes, or stays empty when the API does not know it. Use a package of the same tier as the " +
+					"control-plane nodes: the API refuses two tiers. Forces replacement.",
 				PlanModifiers: pkgModifiers,
 			},
 			"version": schema.StringAttribute{Required: true, MarkdownDescription: "Kubernetes version (from `list_kubernetes_versions`). Upgraded in place; the API rejects downgrades."},

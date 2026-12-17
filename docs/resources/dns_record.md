@@ -50,7 +50,7 @@ resource "americancloud_dns_record" "mx" {
 
 - `port` (Number) Port. Required for SRV records.
 - `priority` (Number) Priority. Required for MX and SRV records.
-- `ttl` (Number) Time to live in seconds (60–86400). Omit to use the zone default.
+- `ttl` (Number) Time to live in seconds (60–86400). Omit to use 14400.
 - `weight` (Number) Weight. Required for SRV records.
 
 ### Read-Only

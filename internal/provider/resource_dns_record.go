@@ -89,7 +89,7 @@ func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 			"ttl": schema.Int64Attribute{
 				Optional:            true,
 				Computed:            true,
-				MarkdownDescription: "Time to live in seconds (60–86400). Omit to use the zone default.",
+				MarkdownDescription: "Time to live in seconds (60–86400). Omit to use 14400.",
 				Validators:          []validator.Int64{int64validator.Between(60, 86400)},
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.RequiresReplace(),

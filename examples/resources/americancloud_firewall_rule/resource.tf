@@ -15,5 +15,4 @@ resource "americancloud_firewall_rule" "ssh" {
   start_port       = "22"
   end_port         = "22"
   source_cidr_list = "0.0.0.0/0"
-  type             = "Ingress"
 }

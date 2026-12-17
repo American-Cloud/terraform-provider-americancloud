@@ -23,14 +23,40 @@ var (
 	_ resource.ResourceWithImportState = (*firewallRuleResource)(nil)
 )
 
-var (
-	firewallProtocols = []string{"TCP", "UDP", "ICMP", "ALL"}
-	firewallTypes     = []string{"Ingress", "Egress"}
-)
+var firewallProtocols = []string{"TCP", "UDP", "ICMP", "ALL"}
+
+// firewallRuleType is the only value of `type`. A rule of this resource is
+// always inbound. The API refuses "Egress" from version 1.11.1.
+const firewallRuleType = "Ingress"
+
+// ingressOnlyValidator refuses each `type` other than "Ingress" at plan time.
+// Before API 1.11.1, "Egress" made an inbound rule. The message tells the
+// user to check such a rule, because the rule opens ports.
+type ingressOnlyValidator struct{}
+
+func (ingressOnlyValidator) Description(context.Context) string {
+	return `value must be "Ingress"`
+}
+
+func (v ingressOnlyValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (ingressOnlyValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || req.ConfigValue.ValueString() == firewallRuleType {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(req.Path, "Unsupported firewall rule type",
+		`type accepts only "Ingress". This resource always makes an inbound rule. `+
+			"For an outbound rule, use the americancloud_egress_rule resource. "+
+			`A rule that was created with type "Egress" is an inbound rule: it opens the ports to source_cidr_list. `+
+			`Check that you want that rule. Then set type to "Ingress" or remove the attribute. This edit does not replace the rule.`)
+}
 
 // NewFirewallRuleResource — sdkRef: firewallRules.CreateFirewallRules /
 // ListFirewallRules / DeleteFirewallRules. No get-by-id endpoint → Read is
-// list-and-match by id within the rule's public IP. Immutable — any change replaces.
+// list-and-match by id within the rule's public IP. A change to each
+// attribute other than `type` replaces the rule.
 func NewFirewallRuleResource() resource.Resource { return &firewallRuleResource{} }
 
 type firewallRuleResource struct{ baseResource }
@@ -56,7 +82,7 @@ func (r *firewallRuleResource) Schema(_ context.Context, _ resource.SchemaReques
 	intRequiresReplace := []planmodifier.Int64{int64planmodifier.RequiresReplace()}
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "An inbound/outbound firewall rule on a public IP. Immutable — any change replaces the rule.",
+		MarkdownDescription: "An inbound firewall rule on a public IP. For an outbound rule, use `americancloud_egress_rule`. Immutable — a change to a port, the protocol, the source or the IP replaces the rule.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, MarkdownDescription: "Rule identifier (UUID).", PlanModifiers: useState},
 			"ip_id": schema.StringAttribute{
@@ -83,9 +109,11 @@ func (r *firewallRuleResource) Schema(_ context.Context, _ resource.SchemaReques
 				PlanModifiers: requiresReplace,
 			},
 			"type": schema.StringAttribute{
-				Optional: true, Computed: true, MarkdownDescription: "Direction: Ingress or Egress. Defaults to Ingress.",
-				Validators:    []validator.String{stringvalidator.OneOf(firewallTypes...)},
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace(), stringplanmodifier.UseStateForUnknown()},
+				Optional: true, Computed: true,
+				MarkdownDescription: "Deprecated. The rule is always inbound, and the only value is `Ingress`. Omit this attribute. For an outbound rule, use `americancloud_egress_rule`.",
+				DeprecationMessage:  "type has no effect: a rule of this resource is always inbound. Remove the attribute. For an outbound rule, use americancloud_egress_rule.",
+				Validators:          []validator.String{ingressOnlyValidator{}},
+				PlanModifiers:       useState,
 			},
 			"ip_address": schema.StringAttribute{Computed: true, MarkdownDescription: "The public IP address the rule applies to.", PlanModifiers: useState},
 			"state":      schema.StringAttribute{Computed: true, MarkdownDescription: "Current rule state.", PlanModifiers: useState},
@@ -100,19 +128,13 @@ func (r *firewallRuleResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	var typePtr *acsdk.CreateFirewallRuleDtoType
-	if !plan.Type.IsNull() && !plan.Type.IsUnknown() {
-		t := acsdk.CreateFirewallRuleDtoType(plan.Type.ValueString())
-		typePtr = &t
-	}
-
+	// `type` is not sent. The API makes an inbound rule in each case.
 	rule, err := r.client.FirewallRules.CreateFirewallRules(ctx, &acsdk.CreateFirewallRuleDto{
 		IpId:           plan.IpID.ValueString(),
 		Protocol:       acsdk.CreateFirewallRuleDtoProtocol(plan.Protocol.ValueString()),
 		StartPort:      int64ToIntPtr(plan.StartPort),
 		EndPort:        int64ToIntPtr(plan.EndPort),
 		SourceCidrList: plan.SourceCidrList.ValueString(),
-		Type:           typePtr,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating firewall rule", err.Error())
@@ -125,11 +147,7 @@ func (r *firewallRuleResource) Create(ctx context.Context, req resource.CreateRe
 	plan.ID = types.StringValue(rule.ID)
 	plan.IPAddress = types.StringValue(rule.IPAddress)
 	plan.State = types.StringValue(rule.State)
-	if rule.Type != nil {
-		plan.Type = types.StringValue(*rule.Type)
-	} else if plan.Type.IsUnknown() {
-		plan.Type = types.StringValue("Ingress")
-	}
+	plan.Type = types.StringValue(firewallRuleType)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -174,23 +192,18 @@ func (r *firewallRuleResource) Read(ctx context.Context, req resource.ReadReques
 	state.StartPort = keepIntPtr(state.StartPort, rule.StartPort)
 	state.EndPort = keepIntPtr(state.EndPort, rule.EndPort)
 	state.SourceCidrList = keepStr(state.SourceCidrList, rule.SourceCidrList)
-	// The API omits type for the default Ingress direction, so it isn't always
-	// echoed. Hydrate it when present; otherwise default to Ingress (matching
-	// Create) so an imported ingress rule round-trips instead of forcing replace.
-	// (An Egress rule is expected to echo its type, so it hydrates via the first
-	// branch.)
-	if rule.Type != nil {
-		state.Type = keepStr(state.Type, *rule.Type)
-	} else if state.Type.IsNull() || state.Type.IsUnknown() {
-		state.Type = types.StringValue("Ingress")
-	}
+	// A rule of this resource is always inbound. Read writes "Ingress" in each
+	// case, also over an "Egress" that an older provider version stored, so
+	// that the state says what the rule does.
+	state.Type = types.StringValue(firewallRuleType)
 	// Computed fields always refresh from the API.
 	state.IPAddress = types.StringValue(rule.IPAddress)
 	state.State = types.StringValue(rule.State)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-// Update is unreachable: every editable attribute forces replacement.
+// Update runs only for a change of `type`, which has no effect on the rule.
+// Each other editable attribute forces replacement.
 func (r *firewallRuleResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	setPlanToState[firewallRuleModel](ctx, req, resp)
 }

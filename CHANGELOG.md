@@ -6,10 +6,47 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
+Tracks `americancloud-sdk-go` 1.11.1 and API 1.11.1. No resource, data source
+or attribute is added, removed or renamed. No change forces a replacement.
+
+### Action needed: `americancloud_firewall_rule` with `type = "Egress"`
+
+- `type` accepts only `"Ingress"`. A configuration with `type = "Egress"` now
+  fails at `plan`, with a message that names `americancloud_egress_rule`.
+- The reason: this resource always makes an inbound rule. Before API 1.11.1, a
+  rule with `type = "Egress"` was created as an inbound rule that opened the
+  ports to `source_cidr_list`. It did not control outbound traffic. From API
+  1.11.1, the API refuses `Egress` on this route.
+- If your configuration has `type = "Egress"`: check that you want the inbound
+  rule. If not, remove the resource, and use `americancloud_egress_rule` for
+  outbound control. If you want it, set `type = "Ingress"` or remove the
+  attribute. This edit does not replace the rule.
+
 ### Changed
 
-- The provider uses `americancloud-sdk-go` 1.11.0. No resource, data source or
-  argument changes.
+- `americancloud-sdk-go` 1.10.1 → 1.11.1.
+- `americancloud_firewall_rule`: `type` is deprecated and has no effect. The
+  provider does not send it to the API. A change of `type` no longer replaces
+  the rule. The state shows `Ingress` for each rule.
+- `americancloud_port_forwarding_rule`: the `tier_id` description now says
+  that the first rule on a VPC public IP sets the tier of the IP, and that
+  each later rule on that IP uses the same tier. From API 1.11.1, a different
+  `tier_id`, or a VM with no interface on that tier, fails at `apply` with a
+  message that says why.
+- `americancloud_kubernetes_cluster`: the `control_package` and
+  `worker_package` descriptions now say that the two packages must have the
+  same tier. From API 1.11.1, the API refuses a cluster with two tiers. The
+  example uses two packages of one tier.
+- `americancloud_dns_record`: the `ttl` description now says that an omitted
+  `ttl` gives 14400 seconds. The text said "zone default" before.
+- API answers that are different in this version. An `apply` shows the status
+  and the message of the API:
+  - `americancloud_firewall_rule`, `americancloud_port_forwarding_rule` and
+    `americancloud_load_balancer_rule`: a rule that conflicts with a rule of
+    the public IP answers `409` with a message that says what conflicts.
+    Before, most of these answers were a `500`.
 
 ## [0.8.1] - 2026-12-08
 

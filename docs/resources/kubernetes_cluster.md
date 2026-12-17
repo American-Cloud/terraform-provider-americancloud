@@ -17,8 +17,9 @@ resource "americancloud_kubernetes_cluster" "example" {
   name          = "prod-cluster"
   region        = "us-west-0"
   package       = "basic"  # from list_kubernetes_packages
-  # For a different package on each node type, leave out package and set:
-  # control_package = "scale"
+  # For a different package on each node type, leave out package and set two
+  # packages of the same tier:
+  # control_package = "mid"
   # worker_package  = "basic"
   version       = "1.33.1" # from list_kubernetes_versions
   control_nodes = 1
@@ -44,13 +45,13 @@ output "kubeconfig" {
 
 ### Optional
 
-- `control_package` (String) Package label for the control-plane nodes. Overrides `package`. When unset, it reads the package of the control-plane nodes, or stays empty when the API does not know it. Forces replacement.
+- `control_package` (String) Package label for the control-plane nodes. Overrides `package`. When unset, it reads the package of the control-plane nodes, or stays empty when the API does not know it. Use a package of the same tier as the worker nodes: the API refuses two tiers. Forces replacement.
 - `description` (String) Optional description. Forces replacement.
 - `keypair` (String) SSH key pair name to install on nodes. Forces replacement.
 - `network_id` (String) Existing network UUID to place the cluster in. Omit to auto-create. Forces replacement.
 - `package` (String) Package label for every node (from `list_kubernetes_packages`). Required unless you set both `control_package` and `worker_package`; with both set, it reads the worker package. Forces replacement.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
-- `worker_package` (String) Package label for the worker nodes. Overrides `package`. When unset, it reads the package of the worker nodes, or stays empty when the API does not know it. Forces replacement.
+- `worker_package` (String) Package label for the worker nodes. Overrides `package`. When unset, it reads the package of the worker nodes, or stays empty when the API does not know it. Use a package of the same tier as the control-plane nodes: the API refuses two tiers. Forces replacement.
 
 ### Read-Only
 

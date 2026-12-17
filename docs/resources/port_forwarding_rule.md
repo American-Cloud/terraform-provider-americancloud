@@ -76,7 +76,7 @@ resource "americancloud_firewall_rule" "ssh" {
 ### Optional
 
 - `open_firewall` (Boolean) When `true`, also creates a matching firewall rule on the public IP. Create-only: the platform does not echo this back, so it is not recoverable by `terraform import` (an import under a config that sets it plans a replacement), and the auto-created firewall rule is not managed by this resource.
-- `tier_id` (String) For a public IP reserved in a VPC, the VPC tier (from `americancloud_vpc_tier`) the rule applies to. A VPC IP is not bound to any single tier, so the rule must target one — set this only when the VM has interfaces in more than one tier of the VPC; otherwise the platform determines the tier from the VM. Ignored for IPs reserved in an isolated network. Create-only: the platform does not echo this back, so it is not recoverable by `terraform import` (an import under a config that sets it plans a replacement).
+- `tier_id` (String) For a public IP reserved in a VPC, the VPC tier (from `americancloud_vpc_tier`) of the rule. The first rule on a VPC IP sets the tier of the IP, and each later rule on that IP uses the same tier: a different `tier_id`, or a VM with no interface on that tier, fails at apply. Omit it to use the tier of the IP, or the tier of the VM when the IP has no tier yet. Set it for an IP with no tier when the VM has interfaces in more than one tier of the VPC. Ignored for IPs reserved in an isolated network. Create-only: the platform does not echo this back, so it is not recoverable by `terraform import` (an import under a config that sets it plans a replacement).
 
 ### Read-Only
 
