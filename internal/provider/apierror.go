@@ -74,3 +74,16 @@ func conflictCode(err error) string {
 	}
 	return *ce.Body.Code
 }
+
+// conflictMessage returns the message of a 409 from the SDK, or "" for any other error. The
+// message is customer copy: show it to the user, but match on conflictCode.
+func conflictMessage(err error) string {
+	var ce *acsdk.ConflictError
+	if !errors.As(err, &ce) || ce.Body == nil || ce.Body.Message == nil {
+		return ""
+	}
+	if m := strings.TrimSpace(ce.Body.Message.String); m != "" {
+		return m
+	}
+	return strings.TrimSpace(strings.Join(ce.Body.Message.StringList, " "))
+}

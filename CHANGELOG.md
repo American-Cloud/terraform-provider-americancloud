@@ -6,6 +6,28 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
+Tracks `americancloud-sdk-go` 1.13.0 and API 1.13.0. No resource, data source
+or attribute is removed or renamed. No change forces a replacement.
+
+### Added
+
+- `americancloud_object_storage_unit`: `usage_alert_gb`, the usage level in GB
+  at which the account gets one email alert. It is a whole number from 1 to
+  1,000,000, and it changes in place. Remove it to remove the alert. The alert
+  does not limit storage. `terraform import` reads the value.
+- `americancloud_vm`: computed `legacy_plan`. It is `true` for a VM on an older
+  fixed-size plan.
+
+### Changed
+
+- `americancloud-sdk-go` 1.11.1 → 1.13.0.
+- `americancloud_vm`: a change of `vcpu` or `memory_mb` on a VM whose
+  `legacy_plan` is `true` fails at `apply` with a message that says to move
+  the VM to a current plan in the console. The VM does not change. Before API
+  1.12.0, the API answered `500`.
+
 ## [0.9.0] - 2026-12-17
 
 Tracks `americancloud-sdk-go` 1.11.1 and API 1.11.1. No resource, data source

@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -77,6 +78,7 @@ type vmModel struct {
 	IPAddress          types.String   `tfsdk:"ip_address"`
 	RootVolumeID       types.String   `tfsdk:"root_volume_id"`
 	CreatedAt          types.String   `tfsdk:"created_at"`
+	LegacyPlan         types.Bool     `tfsdk:"legacy_plan"`
 	Timeouts           timeouts.Value `tfsdk:"timeouts"`
 }
 
@@ -182,6 +184,12 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 			"ip_address":     schema.StringAttribute{Computed: true, MarkdownDescription: "Primary IP address.", PlanModifiers: useState},
 			"root_volume_id": schema.StringAttribute{Computed: true, MarkdownDescription: "Root volume identifier.", PlanModifiers: useState},
 			"created_at":     schema.StringAttribute{Computed: true, MarkdownDescription: "Creation time (RFC 3339).", PlanModifiers: useState},
+			"legacy_plan": schema.BoolAttribute{
+				Computed: true,
+				MarkdownDescription: "True when the VM runs on an older fixed-size plan. Such a VM cannot change `vcpu` or `memory_mb` " +
+					"until it moves to a current plan: move it in the console, or contact support.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
 		},
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true, Delete: true}),
@@ -252,6 +260,7 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	plan.IPAddress = types.StringValue(vm.IPAddress)
 	plan.RootVolumeID = stringPtrToString(vm.RootVolumeID)
 	plan.CreatedAt = types.StringValue(vm.CreatedAt.Format(time.RFC3339))
+	plan.LegacyPlan = types.BoolValue(vm.LegacyPlan)
 	// network is computed when omitted (the platform auto-creates one) — resolve
 	// the planned unknown to the actual network id (or null until known).
 	if plan.Network.IsUnknown() {
@@ -274,6 +283,7 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 
 	plan.Status = types.StringValue(ready.Status)
+	plan.LegacyPlan = types.BoolValue(ready.LegacyPlan)
 	plan.IPAddress = types.StringValue(ready.IPAddress)
 	plan.RootVolumeID = stringPtrToString(ready.RootVolumeID)
 	if plan.Network.IsNull() {
@@ -323,6 +333,7 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	state.IPAddress = types.StringValue(vm.IPAddress)
 	state.RootVolumeID = stringPtrToString(vm.RootVolumeID)
 	state.CreatedAt = types.StringValue(vm.CreatedAt.Format(time.RFC3339))
+	state.LegacyPlan = types.BoolValue(vm.LegacyPlan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -343,6 +354,15 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 		cpu := int(plan.Vcpu.ValueInt64())
 		mem := int(plan.MemoryMb.ValueInt64())
 		if err := r.client.Vms.ScaleVms(ctx, &acsdk.ScaleVMDto{ID: state.ID.ValueString(), CPU: &cpu, MemoryMb: &mem}); err != nil {
+			if conflictCode(err) == "vm_resize_not_supported" {
+				detail := "The API refused the resize, and the VM did not change."
+				if msg := conflictMessage(err); msg != "" {
+					detail += " " + msg
+				}
+				resp.Diagnostics.AddError("Error scaling VM",
+					detail+" When legacy_plan is true, move the VM to a current plan in the console, then apply again.")
+				return
+			}
 			resp.Diagnostics.AddError("Error scaling VM", err.Error())
 			return
 		}

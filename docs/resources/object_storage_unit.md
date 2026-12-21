@@ -3,19 +3,20 @@
 page_title: "americancloud_object_storage_unit Resource - americancloud"
 subcategory: ""
 description: |-
-  An object storage unit — an S3-compatible storage account that holds buckets. Use its access_key/secret_key with any S3 client against the endpoint https://a2-west.americancloud.com. They are the unit's original key; add more keys with americancloud_object_storage_access_key. max_size_gb is updatable in place; changing the name replaces the unit.
+  An object storage unit — an S3-compatible storage account that holds buckets. Use its access_key/secret_key with any S3 client against the endpoint https://a2-west.americancloud.com. They are the unit's original key; add more keys with americancloud_object_storage_access_key. max_size_gb and usage_alert_gb are updatable in place; changing the name replaces the unit.
 ---
 
 # americancloud_object_storage_unit (Resource)
 
-An object storage unit — an S3-compatible storage account that holds buckets. Use its `access_key`/`secret_key` with any S3 client against the endpoint `https://a2-west.americancloud.com`. They are the unit's original key; add more keys with `americancloud_object_storage_access_key`. `max_size_gb` is updatable in place; changing the name replaces the unit.
+An object storage unit — an S3-compatible storage account that holds buckets. Use its `access_key`/`secret_key` with any S3 client against the endpoint `https://a2-west.americancloud.com`. They are the unit's original key; add more keys with `americancloud_object_storage_access_key`. `max_size_gb` and `usage_alert_gb` are updatable in place; changing the name replaces the unit.
 
 ## Example Usage
 
 ```terraform
 resource "americancloud_object_storage_unit" "media" {
-  name        = "mediaassets"
-  max_size_gb = 100 # omit for unlimited
+  name           = "mediaassets"
+  max_size_gb    = 100 # omit for unlimited
+  usage_alert_gb = 80  # one email when usage reaches 80 GB; omit for no alert
 }
 
 # The unit's S3 credentials are computed, sensitive outputs:
@@ -35,6 +36,7 @@ resource "americancloud_object_storage_unit" "media" {
 ### Optional
 
 - `max_size_gb` (Number) Storage quota for the unit, in gigabytes. Omit for unlimited; removing it lifts an existing limit. Updatable in place.
+- `usage_alert_gb` (Number) Usage level of the unit, in gigabytes, at which the account gets one email alert. The alert arms again when usage drops below 90% of the level, or when the level changes. The alert does not limit storage; use `max_size_gb` for a limit. Omit for no alert; removing it removes an existing alert. Updatable in place.
 
 ### Read-Only
 

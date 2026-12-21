@@ -25,9 +25,11 @@ var (
 
 // NewObjectStorageUnitResource — sdkRef: objectStorage.CreateUnitObjectStorage /
 // ListUnitsObjectStorage / GetKeysObjectStorage / SetUserQuotaObjectStorage /
-// DeleteUnitObjectStorage. No get-by-id endpoint → Read is list-and-match by
-// storage-unit id. name forces replacement; max_size_gb is declarable quota,
+// SetUsageAlertObjectStorage / DeleteUnitObjectStorage. No get-by-id endpoint → Read is
+// list-and-match by storage-unit id. name forces replacement; max_size_gb is declarable quota,
 // applied via the SetUserQuota op (set / update in place / RemoveLimit on unset);
+// usage_alert_gb is the usage alert level, applied via the SetUsageAlert op (set / update in
+// place / null on unset);
 // access_key/secret_key are computed sensitive outputs fetched after create and
 // backfilled on Read (the kubeconfig pattern). GetKeys returns the unit's oldest key,
 // which is its original key; americancloud_object_storage_access_key manages the others.
@@ -43,6 +45,7 @@ type objectStorageUnitModel struct {
 	Name       types.String `tfsdk:"name"`
 	MaxSizeGb  types.Int64  `tfsdk:"max_size_gb"`
 	MaxBuckets types.Int64  `tfsdk:"max_buckets"`
+	UsageAlert types.Int64  `tfsdk:"usage_alert_gb"`
 	AccessKey  types.String `tfsdk:"access_key"`
 	SecretKey  types.String `tfsdk:"secret_key"`
 	CreatedAt  types.String `tfsdk:"created_at"`
@@ -59,7 +62,7 @@ func (r *objectStorageUnitResource) Schema(_ context.Context, _ resource.SchemaR
 			"Use its `access_key`/`secret_key` with any S3 client against the endpoint " +
 			"`https://a2-west.americancloud.com`. They are the unit's original key; add more keys " +
 			"with `americancloud_object_storage_access_key`. " +
-			"`max_size_gb` is updatable in place; changing the name replaces the unit.",
+			"`max_size_gb` and `usage_alert_gb` are updatable in place; changing the name replaces the unit.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, MarkdownDescription: "Storage unit identifier.", PlanModifiers: useState},
 			"name": schema.StringAttribute{
@@ -71,6 +74,13 @@ func (r *objectStorageUnitResource) Schema(_ context.Context, _ resource.SchemaR
 				Optional:            true,
 				MarkdownDescription: "Storage quota for the unit, in gigabytes. Omit for unlimited; removing it lifts an existing limit. Updatable in place.",
 				Validators:          []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"usage_alert_gb": schema.Int64Attribute{
+				Optional: true,
+				MarkdownDescription: "Usage level of the unit, in gigabytes, at which the account gets one email alert. " +
+					"The alert arms again when usage drops below 90% of the level, or when the level changes. " +
+					"The alert does not limit storage; use `max_size_gb` for a limit. Omit for no alert; removing it removes an existing alert. Updatable in place.",
+				Validators: []validator.Int64{int64validator.Between(1, 1000000)},
 			},
 			"max_buckets": schema.Int64Attribute{
 				Computed: true, MarkdownDescription: "Maximum number of buckets the unit may hold (null means unlimited).",
@@ -120,6 +130,17 @@ func (r *objectStorageUnitResource) Create(ctx context.Context, req resource.Cre
 		}); qerr != nil {
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 			resp.Diagnostics.AddError("Error setting object storage unit quota", qerr.Error())
+			return
+		}
+	}
+
+	// The usage alert is also a separate op after create, with the same failure rule.
+	if !plan.UsageAlert.IsNull() {
+		alert := &acsdk.SetUsageAlertRequestDto{StorageUnitID: unit.StorageUnitID}
+		alert.SetThresholdGb(int64ToFloatPtr(plan.UsageAlert))
+		if _, aerr := r.client.ObjectStorage.SetUsageAlertObjectStorage(ctx, alert); aerr != nil {
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			resp.Diagnostics.AddError("Error setting object storage unit usage alert", aerr.Error())
 			return
 		}
 	}
@@ -184,6 +205,9 @@ func (r *objectStorageUnitResource) Read(ctx context.Context, req resource.ReadR
 		state.MaxSizeGb = types.Int64Value(int64(*unit.LimitKb / (1024 * 1024)))
 	}
 	state.MaxBuckets = floatPtrToInt64(unit.MaxBuckets)
+	// The list response echoes the alert level (null when the unit has no alert), so an
+	// out-of-band change shows as drift and import recovers the value.
+	state.UsageAlert = floatPtrToInt64(unit.UsageAlertGb)
 	state.CreatedAt = types.StringValue(unit.CreatedAt.Format(time.RFC3339))
 	// Backfill the S3 keys if they aren't in state yet (create-time fetch failed,
 	// or the unit was imported). Best-effort — never fail Read over it.
@@ -197,8 +221,9 @@ func (r *objectStorageUnitResource) Read(ctx context.Context, req resource.ReadR
 }
 
 // Update applies in-place quota changes via SetUserQuotaObjectStorage: a new
-// max_size_gb sets the limit, unsetting it lifts the limit (RemoveLimit).
-// Everything else is ForceNew or computed.
+// max_size_gb sets the limit, unsetting it lifts the limit (RemoveLimit). It applies
+// usage_alert_gb changes via SetUsageAlertObjectStorage: unsetting it sends null, which
+// removes the alert. Everything else is ForceNew or computed.
 func (r *objectStorageUnitResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state objectStorageUnitModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -215,6 +240,16 @@ func (r *objectStorageUnitResource) Update(ctx context.Context, req resource.Upd
 		}
 		if _, err := r.client.ObjectStorage.SetUserQuotaObjectStorage(ctx, quota); err != nil {
 			resp.Diagnostics.AddError("Error setting object storage unit quota", err.Error())
+			return
+		}
+	}
+	if !plan.UsageAlert.Equal(state.UsageAlert) {
+		// Use the setter: a nil ThresholdGb in a struct literal is left out of the body,
+		// and the API answers 400. The setter sends null, which removes the alert.
+		alert := &acsdk.SetUsageAlertRequestDto{StorageUnitID: state.ID.ValueString()}
+		alert.SetThresholdGb(int64ToFloatPtr(plan.UsageAlert))
+		if _, err := r.client.ObjectStorage.SetUsageAlertObjectStorage(ctx, alert); err != nil {
+			resp.Diagnostics.AddError("Error setting object storage unit usage alert", err.Error())
 			return
 		}
 	}

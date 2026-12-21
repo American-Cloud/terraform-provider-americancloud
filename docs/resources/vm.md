@@ -96,6 +96,7 @@ resource "americancloud_vm" "reachable" {
 - `created_at` (String) Creation time (RFC 3339).
 - `id` (String) VM identifier (UUID).
 - `ip_address` (String) Primary IP address.
+- `legacy_plan` (Boolean) True when the VM runs on an older fixed-size plan. Such a VM cannot change `vcpu` or `memory_mb` until it moves to a current plan: move it in the console, or contact support.
 - `root_volume_id` (String) Root volume identifier.
 - `status` (String) Current lifecycle status.
 
