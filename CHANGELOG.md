@@ -6,6 +6,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
+### Fixed
+
+- `americancloud_dns_record`: the records of one zone share one list of the
+  zone when Terraform reads them at the same time. Before, each record
+  requested the list for itself, and a plan for a zone with many records was
+  slow or failed with `429`.
+
 ## [0.11.0] - 2026-12-29
 
 Tracks `americancloud-sdk-go` 1.14.0 and API 1.14.0. No resource, data source

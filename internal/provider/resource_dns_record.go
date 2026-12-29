@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var (
@@ -33,6 +34,11 @@ var dnsRecordTypes = []string{"A", "AAAA", "CNAME", "MX", "NS", "SRV", "TXT"}
 // name as a full domain name, and the list then gives a different name, so the
 // record cannot stay in state.
 var dnsRecordNamePattern = regexp.MustCompile(`^(.*[^.])?$`)
+
+// dnsRecordLists holds the record list of each zone for a short time, keyed by
+// the zone id. Each record resource reads the full list of its zone, and
+// Terraform reads many records at the same time: see listCache.
+var dnsRecordLists = newListCache[*acsdk.RecordResponseDto]()
 
 // NewDNSRecordResource — sdkRef: dnsRecords.CreateDNSRecords / ListDNSRecords / DeleteDNSRecords.
 // NOT_EXPOSED: dnsRecords.UpdateDNSRecords — each attribute forces a
@@ -147,6 +153,8 @@ func (r *dnsRecordResource) Create(ctx context.Context, req resource.CreateReque
 		Weight:   int64ToIntPtr(plan.Weight),
 		Port:     int64ToIntPtr(plan.Port),
 	})
+	// The zone has a new record, or can have one after an error with no answer.
+	dnsRecordLists.invalidate(plan.ZoneID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating DNS record", err.Error())
 		return
@@ -199,6 +207,8 @@ func (r *dnsRecordResource) Delete(ctx context.Context, req resource.DeleteReque
 	// with `create_before_destroy` the name holds the new record when this
 	// delete runs. Delete only when the record of the state is still there.
 	if state.Type.ValueString() == "CNAME" {
+		// This read decides a delete, so it must not use an earlier list.
+		dnsRecordLists.invalidate(state.ZoneID.ValueString())
 		rec, err := r.findRecord(ctx, state)
 		if isNotFound(err) {
 			return
@@ -213,6 +223,7 @@ func (r *dnsRecordResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 
 	err := r.client.DNSRecords.DeleteDNSRecords(ctx, deleteRecordBody(state))
+	dnsRecordLists.invalidate(state.ZoneID.ValueString())
 	// A zone that is gone has no records.
 	if err != nil && !isNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting DNS record", err.Error())
@@ -287,15 +298,19 @@ func parseDNSRecordImportID(id string) (dnsRecordModel, error) {
 
 func (r *dnsRecordResource) findRecord(ctx context.Context, state dnsRecordModel) (*acsdk.RecordResponseDto, error) {
 	zoneID := state.ZoneID.ValueString()
-	records, err := collectPages(ctx,
-		func(ctx context.Context, page, pageSize int) ([]*acsdk.RecordResponseDto, error) {
-			list, err := r.client.DNSRecords.ListDNSRecords(ctx, &acsdk.ListDNSRecordsRequest{ZoneID: zoneID, Page: &page, PageSize: &pageSize})
-			if err != nil {
-				return nil, err
-			}
-			return list.Data, nil
-		},
-	)
+	// The records of one zone that read at the same time share one list.
+	records, err := dnsRecordLists.get(ctx, zoneID, func(ctx context.Context) ([]*acsdk.RecordResponseDto, error) {
+		tflog.Debug(ctx, "List the DNS records of the zone", map[string]any{"zone_id": zoneID})
+		return collectPages(ctx,
+			func(ctx context.Context, page, pageSize int) ([]*acsdk.RecordResponseDto, error) {
+				list, err := r.client.DNSRecords.ListDNSRecords(ctx, &acsdk.ListDNSRecordsRequest{ZoneID: zoneID, Page: &page, PageSize: &pageSize})
+				if err != nil {
+					return nil, err
+				}
+				return list.Data, nil
+			},
+		)
+	})
 	if err != nil {
 		return nil, err
 	}
