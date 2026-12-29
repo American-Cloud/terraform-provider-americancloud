@@ -243,7 +243,7 @@ func (r *dnsRecordResource) ImportState(ctx context.Context, req resource.Import
 func parseDNSRecordImportID(id string) (dnsRecordModel, error) {
 	parts := strings.SplitN(id, "/", 4)
 	if len(parts) != 4 {
-		return dnsRecordModel{}, fmt.Errorf("Expected `zoneId/name/type/content`.")
+		return dnsRecordModel{}, fmt.Errorf("expected `zoneId/name/type/content`")
 	}
 	model := dnsRecordModel{
 		ZoneID:   types.StringValue(parts[0]),
@@ -269,12 +269,12 @@ func parseDNSRecordImportID(id string) (dnsRecordModel, error) {
 	}
 	if fields := strings.Split(parts[3], "/"); numbers != nil && len(fields) > 1 {
 		if len(fields) != len(numbers)+1 {
-			return dnsRecordModel{}, fmt.Errorf("Expected %s.", expected)
+			return dnsRecordModel{}, fmt.Errorf("expected %s", expected)
 		}
 		for i, field := range fields[1:] {
 			n, err := strconv.ParseInt(field, 10, 32)
 			if err != nil || n < 0 {
-				return dnsRecordModel{}, fmt.Errorf("%q is not a number. Expected %s.", field, expected)
+				return dnsRecordModel{}, fmt.Errorf("%q is not a number; expected %s", field, expected)
 			}
 			*numbers[i] = types.Int64Value(n)
 		}
