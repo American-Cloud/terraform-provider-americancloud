@@ -104,7 +104,7 @@ var mapped = map[string]bool{
 
 // notExposed: SDK methods deliberately not surfaced, with the reason.
 var notExposed = map[string]string{
-	"DNSRecords.UpdateDNSRecords": "update keys on (name,type) only — ambiguous for multi-value sets; resource is replace-on-change",
+	"DNSRecords.UpdateDNSRecords": "each attribute forces a replacement, so the resource has no in-place update",
 
 	"BlockStorage.AttachBlockStorage":          "volume attachment lands with the vm resource (validate end-to-end) — deferred",
 	"BlockStorage.DetachBlockStorage":          "see AttachBlockStorage",

@@ -6,6 +6,58 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+Tracks `americancloud-sdk-go` 1.14.0 and API 1.14.0. No resource, data source
+or attribute is removed or renamed. No change forces a replacement.
+
+### Fixed
+
+- `americancloud_dns_record`: a record stays in state when the API stores a
+  different spelling of its `name` or its `content`. The API stores a name in
+  lower case, an IP address in its short form, a CNAME, MX, NS or SRV target
+  with no final dot, and a TXT value with no outer quotation marks. Before,
+  the next plan removed such a record from state and planned a new create.
+- `americancloud_dns_record`: a `priority`, a `weight` or a `port` on a record
+  type that does not hold it stays in state. Before, each plan replaced the
+  record.
+- `americancloud_dns_record`: the destroy of an MX or SRV record removes only
+  that record when a second record of the name has the same target. The
+  `priority`, the `weight` and the `port` now select the record.
+- `americancloud_dns_record`: with `create_before_destroy`, a change of a
+  CNAME target keeps the new record. Before, the delete of the old record
+  removed the new one.
+- `americancloud_dns_record`: a record leaves state when its zone is gone.
+  Before, each plan failed with a read error.
+- `americancloud_dns_record`: the import of an MX or SRV record selects one
+  record when several records of the name have the same target. Add the
+  numbers to the import ID: `zoneId/name/MX/content/priority` or
+  `zoneId/name/SRV/content/priority/weight/port`. An ID that matches more than
+  one record stops the import with an error. Before, the import took the
+  first match.
+
+### Changed
+
+- `americancloud_dns_record`: a name can hold several A, AAAA and SRV records,
+  one for each resource. Before, a second record replaced the first one.
+- `americancloud_dns_record`: the create of an A, AAAA, MX, NS, SRV or TXT
+  record that exists already fails with `409`. To manage such a record, use
+  `terraform import`.
+- `americancloud_dns_record`: the `priority`, the `weight` and the `port`
+  identify an MX or SRV record. When one of them changes outside Terraform,
+  the plan creates the record of the configuration again. Remove the changed
+  record, or import it.
+- `americancloud_dns_record`: a `name` with a final dot fails at plan time.
+  Give the name relative to the zone, or `@` for the zone apex.
+- `americancloud_dns_record`: all records with the same name and type share
+  one TTL. Give them the same `ttl`. The description says so.
+- `americancloud-sdk-go` 1.13.0 → 1.14.0.
+
+### Security
+
+- Built with Go 1.26.12 and `golang.org/x/net` 0.64.0, which fix advisories in
+  the standard library and in `x/net`.
+
 ## [0.10.0] - 2026-12-21
 
 Tracks `americancloud-sdk-go` 1.13.0 and API 1.13.0. No resource, data source

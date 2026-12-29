@@ -3,12 +3,12 @@
 page_title: "americancloud_dns_record Resource - americancloud"
 subcategory: ""
 description: |-
-  A DNS record within a zone. Any change replaces the record (the API has no stable record id). Manage one record value per resource.
+  A DNS record within a zone. Any change replaces the record (the API has no stable record id). Manage one record value per resource. All records with the same name and type share one TTL, so give them the same `ttl`.
 ---
 
 # americancloud_dns_record (Resource)
 
-A DNS record within a zone. Any change replaces the record (the API has no stable record id). Manage one record value per resource.
+A DNS record within a zone. Any change replaces the record (the API has no stable record id). Manage one record value per resource. All records with the same name and type share one TTL, so give them the same `ttl`.
 
 ## Example Usage
 
@@ -42,7 +42,7 @@ resource "americancloud_dns_record" "mx" {
 ### Required
 
 - `content` (String) Record value: an IP for A/AAAA, a hostname for CNAME/NS/MX, or text for TXT.
-- `name` (String) Hostname relative to the zone. Use `@` for the zone apex.
+- `name` (String) Hostname relative to the zone, with no final dot. Use `@` for the zone apex.
 - `type` (String) Record type: one of A, AAAA, CNAME, MX, NS, SRV, TXT.
 - `zone_id` (String) DNS zone identifier (from `americancloud_dns_zone`).
 
@@ -50,7 +50,7 @@ resource "americancloud_dns_record" "mx" {
 
 - `port` (Number) Port. Required for SRV records.
 - `priority` (Number) Priority. Required for MX and SRV records.
-- `ttl` (Number) Time to live in seconds (60–86400). Omit to use 14400.
+- `ttl` (Number) Time to live in seconds (60–86400). Omit to use 14400. All records with the same name and type share one TTL, so give them the same `ttl`.
 - `weight` (Number) Weight. Required for SRV records.
 
 ### Read-Only
@@ -66,4 +66,9 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 ```shell
 # DNS records have no server-side id; import by composite id zoneId/name/type/content.
 terraform import americancloud_dns_record.www "11111111-1111-1111-1111-111111111111/www/A/203.0.113.10"
+
+# An MX ID can end with the priority, and an SRV ID with the priority, the weight and the port.
+# These numbers select one record when several records of the name have the same target.
+terraform import americancloud_dns_record.mx "11111111-1111-1111-1111-111111111111/@/MX/mail.example.com/10"
+terraform import americancloud_dns_record.sip "11111111-1111-1111-1111-111111111111/_sip._tcp/SRV/sip.example.com/10/5/5060"
 ```

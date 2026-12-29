@@ -3,6 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"regexp"
+	"strconv"
 	"strings"
 
 	acsdk "github.com/American-Cloud/americancloud-sdk-go"
@@ -26,9 +29,14 @@ var (
 
 var dnsRecordTypes = []string{"A", "AAAA", "CNAME", "MX", "NS", "SRV", "TXT"}
 
+// dnsRecordNamePattern refuses a name with a final dot. The API reads such a
+// name as a full domain name, and the list then gives a different name, so the
+// record cannot stay in state.
+var dnsRecordNamePattern = regexp.MustCompile(`^(.*[^.])?$`)
+
 // NewDNSRecordResource — sdkRef: dnsRecords.CreateDNSRecords / ListDNSRecords / DeleteDNSRecords.
-// NOT_EXPOSED: dnsRecords.UpdateDNSRecords — keys on (name,type) only, which is
-// ambiguous for multi-value sets; the resource is replace-on-change instead.
+// NOT_EXPOSED: dnsRecords.UpdateDNSRecords — each attribute forces a
+// replacement, so the resource has no in-place update.
 func NewDNSRecordResource() resource.Resource { return &dnsRecordResource{} }
 
 type dnsRecordResource struct {
@@ -52,13 +60,15 @@ func (r *dnsRecordResource) Metadata(_ context.Context, req resource.MetadataReq
 }
 
 func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	// Every attribute forces replacement: the API has no stable record id and its
-	// update keys on (name,type) only, so any change is delete-then-create. Delete
-	// targets the exact value via content, so multi-value sets are safe.
+	// Each attribute forces a replacement: the API has no stable record id, so a
+	// change is a delete and then a create. The delete selects one value with
+	// content, and with priority, weight and port for MX and SRV, so the other
+	// values of the name stay.
 	requiresReplaceStr := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A DNS record within a zone. Any change replaces the record " +
-			"(the API has no stable record id). Manage one record value per resource.",
+			"(the API has no stable record id). Manage one record value per resource. " +
+			"All records with the same name and type share one TTL, so give them the same `ttl`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -72,8 +82,12 @@ func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 			},
 			"name": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Hostname relative to the zone. Use `@` for the zone apex.",
-				PlanModifiers:       requiresReplaceStr,
+				MarkdownDescription: "Hostname relative to the zone, with no final dot. Use `@` for the zone apex.",
+				Validators: []validator.String{
+					stringvalidator.RegexMatches(dnsRecordNamePattern,
+						"must not end with a dot. Give the name relative to the zone, or `@` for the zone apex"),
+				},
+				PlanModifiers: requiresReplaceStr,
 			},
 			"type": schema.StringAttribute{
 				Required:            true,
@@ -87,10 +101,11 @@ func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				PlanModifiers:       requiresReplaceStr,
 			},
 			"ttl": schema.Int64Attribute{
-				Optional:            true,
-				Computed:            true,
-				MarkdownDescription: "Time to live in seconds (60–86400). Omit to use 14400.",
-				Validators:          []validator.Int64{int64validator.Between(60, 86400)},
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Time to live in seconds (60–86400). Omit to use 14400. " +
+					"All records with the same name and type share one TTL, so give them the same `ttl`.",
+				Validators: []validator.Int64{int64validator.Between(60, 86400)},
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.RequiresReplace(),
 					int64planmodifier.UseStateForUnknown(),
@@ -137,7 +152,7 @@ func (r *dnsRecordResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	state := recordModelFromSDK(plan.ZoneID.ValueString(), rec)
+	state := recordModelForState(plan, rec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -148,7 +163,12 @@ func (r *dnsRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
-	rec, err := r.findRecord(ctx, state.ZoneID.ValueString(), state.Name.ValueString(), state.Type.ValueString(), state.Content.ValueString())
+	rec, err := r.findRecord(ctx, state)
+	// A zone that is gone has no records.
+	if isNotFound(err) {
+		resp.State.RemoveResource(ctx)
+		return
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading DNS records", err.Error())
 		return
@@ -158,7 +178,7 @@ func (r *dnsRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
-	model := recordModelFromSDK(state.ZoneID.ValueString(), rec)
+	model := recordModelForState(state, rec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
@@ -173,34 +193,101 @@ func (r *dnsRecordResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	content := state.Content.ValueString()
-	err := r.client.DNSRecords.DeleteDNSRecords(ctx, &acsdk.DeleteRecordBody{
-		ZoneID:  state.ZoneID.ValueString(),
-		Name:    state.Name.ValueString(),
-		Type:    state.Type.ValueString(),
-		Content: &content, // disambiguate the exact value in a multi-value set
-	})
-	if err != nil {
+
+	// The API does not match the content of a CNAME: the delete removes the
+	// CNAME of the name, whatever its target. A create replaces a CNAME, so
+	// with `create_before_destroy` the name holds the new record when this
+	// delete runs. Delete only when the record of the state is still there.
+	if state.Type.ValueString() == "CNAME" {
+		rec, err := r.findRecord(ctx, state)
+		if isNotFound(err) {
+			return
+		}
+		if err != nil {
+			resp.Diagnostics.AddError("Error reading DNS records", err.Error())
+			return
+		}
+		if rec == nil {
+			return
+		}
+	}
+
+	err := r.client.DNSRecords.DeleteDNSRecords(ctx, deleteRecordBody(state))
+	// A zone that is gone has no records.
+	if err != nil && !isNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting DNS record", err.Error())
 	}
 }
 
 func (r *dnsRecordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Composite id: zoneId/name/type/content (content may contain slashes).
-	parts := strings.SplitN(req.ID, "/", 4)
-	if len(parts) != 4 {
-		resp.Diagnostics.AddError("Invalid import ID", "Expected `zoneId/name/type/content`.")
+	model, err := parseDNSRecordImportID(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("zone_id"), parts[0])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), parts[1])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("type"), parts[2])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("content"), parts[3])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), model.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("zone_id"), model.ZoneID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), model.Name)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("type"), model.Type)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("content"), model.Content)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("priority"), model.Priority)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("weight"), model.Weight)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("port"), model.Port)...)
 }
 
-func (r *dnsRecordResource) findRecord(ctx context.Context, zoneID, name, recordType, content string) (*acsdk.RecordResponseDto, error) {
-	return findInPages(ctx,
+// parseDNSRecordImportID reads the composite import id
+// `zoneId/name/type/content`. The content of a TXT record can contain a slash.
+// An MX id can end with `/priority`, and an SRV id with
+// `/priority/weight/port`: several MX or SRV records of a name can have the
+// same target, and these numbers select one of them.
+func parseDNSRecordImportID(id string) (dnsRecordModel, error) {
+	parts := strings.SplitN(id, "/", 4)
+	if len(parts) != 4 {
+		return dnsRecordModel{}, fmt.Errorf("Expected `zoneId/name/type/content`.")
+	}
+	model := dnsRecordModel{
+		ZoneID:   types.StringValue(parts[0]),
+		Name:     types.StringValue(parts[1]),
+		Type:     types.StringValue(parts[2]),
+		Content:  types.StringValue(parts[3]),
+		Priority: types.Int64Null(),
+		Weight:   types.Int64Null(),
+		Port:     types.Int64Null(),
+	}
+
+	// A hostname contains no slash, so each slash in an MX or SRV content
+	// starts a number.
+	var numbers []*types.Int64
+	expected := "`zoneId/name/type/content`"
+	switch parts[2] {
+	case "MX":
+		numbers = []*types.Int64{&model.Priority}
+		expected = "`zoneId/name/MX/content` or `zoneId/name/MX/content/priority`"
+	case "SRV":
+		numbers = []*types.Int64{&model.Priority, &model.Weight, &model.Port}
+		expected = "`zoneId/name/SRV/content` or `zoneId/name/SRV/content/priority/weight/port`"
+	}
+	if fields := strings.Split(parts[3], "/"); numbers != nil && len(fields) > 1 {
+		if len(fields) != len(numbers)+1 {
+			return dnsRecordModel{}, fmt.Errorf("Expected %s.", expected)
+		}
+		for i, field := range fields[1:] {
+			n, err := strconv.ParseInt(field, 10, 32)
+			if err != nil || n < 0 {
+				return dnsRecordModel{}, fmt.Errorf("%q is not a number. Expected %s.", field, expected)
+			}
+			*numbers[i] = types.Int64Value(n)
+		}
+		model.Content = types.StringValue(fields[0])
+	}
+
+	model.ID = types.StringValue(dnsRecordID(parts[0], parts[1], parts[2], model.Content.ValueString()))
+	return model, nil
+}
+
+func (r *dnsRecordResource) findRecord(ctx context.Context, state dnsRecordModel) (*acsdk.RecordResponseDto, error) {
+	zoneID := state.ZoneID.ValueString()
+	records, err := collectPages(ctx,
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.RecordResponseDto, error) {
 			list, err := r.client.DNSRecords.ListDNSRecords(ctx, &acsdk.ListDNSRecordsRequest{ZoneID: zoneID, Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -208,26 +295,189 @@ func (r *dnsRecordResource) findRecord(ctx context.Context, zoneID, name, record
 			}
 			return list.Data, nil
 		},
-		func(rec *acsdk.RecordResponseDto) bool {
-			return rec.Name == name && rec.Type == recordType && rec.Content == content
-		},
 	)
+	if err != nil {
+		return nil, err
+	}
+	return selectRecord(records, state)
 }
 
-// recordModelFromSDK maps an SDK record response into resource state. zoneID is
-// carried separately because the record response doesn't echo it back.
-func recordModelFromSDK(zoneID string, rec *acsdk.RecordResponseDto) dnsRecordModel {
-	return dnsRecordModel{
-		ID:       types.StringValue(dnsRecordID(zoneID, rec.Name, rec.Type, rec.Content)),
-		ZoneID:   types.StringValue(zoneID),
-		Name:     types.StringValue(rec.Name),
-		Type:     types.StringValue(rec.Type),
-		Content:  types.StringValue(rec.Content),
-		TTL:      types.Int64Value(int64(rec.TTL)),
-		Priority: intPtrToInt64(rec.Priority),
-		Weight:   intPtrToInt64(rec.Weight),
-		Port:     intPtrToInt64(rec.Port),
+// selectRecord returns the one record that the state describes, or nil when
+// the zone has no such record.
+//
+// More than one match is an error, because a guess could put the wrong record
+// in state, and the next apply would then delete that record. It occurs after
+// an import with no priority, weight or port, when several MX or SRV records
+// of the name have the same target. Two targets that differ only in letter
+// case also match one state; the record with the exact spelling then wins.
+func selectRecord(records []*acsdk.RecordResponseDto, state dnsRecordModel) (*acsdk.RecordResponseDto, error) {
+	var matches, exact []*acsdk.RecordResponseDto
+	for _, rec := range records {
+		if rec == nil || !recordMatchesState(rec, state) {
+			continue
+		}
+		matches = append(matches, rec)
+		if rec.Content == state.Content.ValueString() {
+			exact = append(exact, rec)
+		}
 	}
+	switch {
+	case len(matches) == 0:
+		return nil, nil
+	case len(matches) == 1:
+		return matches[0], nil
+	case len(exact) == 1:
+		return exact[0], nil
+	}
+
+	recordType := state.Type.ValueString()
+	problem := fmt.Sprintf("more than one %s record of the name %q matches the value %q",
+		recordType, state.Name.ValueString(), state.Content.ValueString())
+	switch {
+	case usesWeightAndPort(recordType):
+		return nil, fmt.Errorf("%s. To select one, add the priority, the weight and the port to the import ID: "+
+			"`zoneId/name/%s/content/priority/weight/port`", problem, recordType)
+	case usesPriority(recordType):
+		return nil, fmt.Errorf("%s. To select one, add the priority to the import ID: "+
+			"`zoneId/name/%s/content/priority`", problem, recordType)
+	}
+	return nil, fmt.Errorf("%s", problem)
+}
+
+// usesPriority reports whether the record type holds a priority. The API
+// ignores a priority on each other type: a create accepts it, and the list
+// does not return it.
+func usesPriority(recordType string) bool {
+	return recordType == "MX" || recordType == "SRV"
+}
+
+// usesWeightAndPort reports whether the record type holds a weight and a port.
+func usesWeightAndPort(recordType string) bool {
+	return recordType == "SRV"
+}
+
+// recordMatchesState reports whether a record from the API is the record that
+// the state describes. The priority, the weight and the port count only for a
+// type that holds them. A record with a different priority, weight or port is
+// a different record: the API has no record id, so these values are the
+// identity of the record.
+func recordMatchesState(rec *acsdk.RecordResponseDto, state dnsRecordModel) bool {
+	recordType := state.Type.ValueString()
+	if rec.Type != recordType ||
+		!sameRecordName(rec.Name, state.Name.ValueString()) ||
+		!sameRecordContent(recordType, rec.Content, state.Content.ValueString()) {
+		return false
+	}
+	if usesPriority(recordType) && !sameSelector(state.Priority, rec.Priority) {
+		return false
+	}
+	if usesWeightAndPort(recordType) &&
+		(!sameSelector(state.Weight, rec.Weight) || !sameSelector(state.Port, rec.Port)) {
+		return false
+	}
+	return true
+}
+
+// sameRecordName reports whether two spellings are the same record name. The
+// API stores a name in lower case.
+func sameRecordName(a, b string) bool {
+	return strings.EqualFold(a, b)
+}
+
+// sameRecordContent reports whether two spellings are the same record value.
+// The API stores an IP address in its short form, a hostname with no final
+// dot, and a TXT value with no outer quotation marks.
+func sameRecordContent(recordType, a, b string) bool {
+	if a == b {
+		return true
+	}
+	switch recordType {
+	case "A", "AAAA":
+		addrA, errA := netip.ParseAddr(a)
+		addrB, errB := netip.ParseAddr(b)
+		return errA == nil && errB == nil && addrA == addrB
+	case "CNAME", "MX", "NS", "SRV":
+		return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
+	case "TXT":
+		return trimOuterQuotes(a) == trimOuterQuotes(b)
+	}
+	return false
+}
+
+// trimOuterQuotes removes one pair of quotation marks from around a value.
+func trimOuterQuotes(s string) string {
+	if len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+// sameSelector reports whether a number from the API agrees with the number in
+// state. A null number in state agrees with each value: an import sets no
+// priority, weight or port.
+func sameSelector(want types.Int64, got *int) bool {
+	if want.IsNull() || want.IsUnknown() {
+		return true
+	}
+	return got != nil && int64(*got) == want.ValueInt64()
+}
+
+// deleteRecordBody makes the delete request for the one value that the state
+// describes. Several MX or SRV values of a name can have the same target, so
+// the priority, the weight and the port also select the value. A name holds
+// one CNAME at most, and the API does not match its content: see Delete.
+func deleteRecordBody(state dnsRecordModel) *acsdk.DeleteRecordBody {
+	content := state.Content.ValueString()
+	body := &acsdk.DeleteRecordBody{
+		ZoneID:  state.ZoneID.ValueString(),
+		Name:    state.Name.ValueString(),
+		Type:    state.Type.ValueString(),
+		Content: &content,
+	}
+	switch state.Type.ValueString() {
+	case "MX":
+		body.Priority = int64ToIntPtr(state.Priority)
+	case "SRV":
+		body.Priority = int64ToIntPtr(state.Priority)
+		body.Weight = int64ToIntPtr(state.Weight)
+		body.Port = int64ToIntPtr(state.Port)
+	}
+	return body
+}
+
+// recordModelForState makes the new state from the plan or the prior state,
+// and from the record that the API returned for it.
+//
+// The name and the content keep the spelling of the plan or the state. The API
+// can store a different spelling, for example lower case or the short form of
+// an IPv6 address, and an equal value must not show as a change.
+//
+// The priority, the weight and the port come from the API only for a type that
+// holds them. For each other type the API returns none, so the value of the
+// plan or the state stays. A null value there would make each plan replace the
+// record.
+func recordModelForState(prior dnsRecordModel, rec *acsdk.RecordResponseDto) dnsRecordModel {
+	recordType := prior.Type.ValueString()
+	model := dnsRecordModel{
+		ID: types.StringValue(dnsRecordID(prior.ZoneID.ValueString(), prior.Name.ValueString(),
+			recordType, prior.Content.ValueString())),
+		ZoneID:   prior.ZoneID,
+		Name:     prior.Name,
+		Type:     prior.Type,
+		Content:  prior.Content,
+		TTL:      types.Int64Value(int64(rec.TTL)),
+		Priority: prior.Priority,
+		Weight:   prior.Weight,
+		Port:     prior.Port,
+	}
+	if usesPriority(recordType) {
+		model.Priority = intPtrToInt64(rec.Priority)
+	}
+	if usesWeightAndPort(recordType) {
+		model.Weight = intPtrToInt64(rec.Weight)
+		model.Port = intPtrToInt64(rec.Port)
+	}
+	return model
 }
 
 func dnsRecordID(zoneID, name, recordType, content string) string {
