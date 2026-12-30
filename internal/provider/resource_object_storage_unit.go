@@ -108,6 +108,7 @@ func (r *objectStorageUnitResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 
+	defer objectStorageUnitLists.invalidate(r.listOf(""))
 	unit, err := r.client.ObjectStorage.CreateUnitObjectStorage(ctx, &acsdk.CreateStorageUnitRequestDto{Name: plan.Name.ValueString()})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating object storage unit", err.Error())
@@ -169,7 +170,7 @@ func (r *objectStorageUnitResource) Read(ctx context.Context, req resource.ReadR
 
 	// No get-by-id endpoint — page the list and match on the storage-unit id.
 	id := state.ID.ValueString()
-	unit, err := findInPages(ctx,
+	unit, err := findInList(ctx, objectStorageUnitLists, r.listOf(""),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.ObjectStorageUnitDto, error) {
 			list, err := r.client.ObjectStorage.ListUnitsObjectStorage(ctx, &acsdk.ListUnitsObjectStorageRequest{Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -231,6 +232,7 @@ func (r *objectStorageUnitResource) Update(ctx context.Context, req resource.Upd
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer objectStorageUnitLists.invalidate(r.listOf(""))
 	if !plan.MaxSizeGb.Equal(state.MaxSizeGb) {
 		quota := &acsdk.SetUserQuotaRequestDto{StorageUnitID: state.ID.ValueString()}
 		if plan.MaxSizeGb.IsNull() {
@@ -262,6 +264,7 @@ func (r *objectStorageUnitResource) Delete(ctx context.Context, req resource.Del
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer objectStorageUnitLists.invalidate(r.listOf(""))
 	if _, err := r.client.ObjectStorage.DeleteUnitObjectStorage(ctx, &acsdk.DeleteUnitObjectStorageRequest{StorageUnitID: state.ID.ValueString()}); err != nil {
 		resp.Diagnostics.AddError("Error deleting object storage unit", err.Error())
 	}

@@ -130,6 +130,7 @@ func (r *portForwardingRuleResource) Create(ctx context.Context, req resource.Cr
 		s := plan.TierID.ValueString()
 		tierID = &s
 	}
+	defer portForwardingRuleLists.invalidate(r.listOf(plan.IpID.ValueString()))
 	rule, err := r.client.PortForwarding.CreatePortForwarding(ctx, &acsdk.CreatePortForwardingRuleDto{
 		IpId:         plan.IpID.ValueString(),
 		VmId:         plan.VmID.ValueString(),
@@ -160,7 +161,7 @@ func (r *portForwardingRuleResource) Read(ctx context.Context, req resource.Read
 	}
 
 	ipID, id := state.IpID.ValueString(), state.ID.ValueString()
-	rule, err := findInPages(ctx,
+	rule, err := findInList(ctx, portForwardingRuleLists, r.listOf(ipID),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.PortForwardingRuleResponseDto, error) {
 			list, err := r.client.PortForwarding.ListPortForwarding(ctx, &acsdk.ListPortForwardingRequest{IpId: ipID, Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -211,6 +212,7 @@ func (r *portForwardingRuleResource) Delete(ctx context.Context, req resource.De
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer portForwardingRuleLists.invalidate(r.listOf(state.IpID.ValueString()))
 	if err := r.client.PortForwarding.DeletePortForwarding(ctx, &acsdk.DeletePortForwardingRequest{RuleID: state.ID.ValueString()}); err != nil {
 		if isNotFound(err) {
 			return // already gone

@@ -12,7 +12,7 @@ import (
 // Many resources of one parent read at the same time. They must share one
 // list request.
 func TestListCacheSharesOneRequest(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	var calls atomic.Int32
 	release := make(chan struct{})
 	fetch := func(context.Context) ([]int, error) {
@@ -56,7 +56,7 @@ func TestListCacheSharesOneRequest(t *testing.T) {
 }
 
 func TestListCacheKeysAreSeparate(t *testing.T) {
-	cache := newListCache[string]()
+	cache := newListCache[string, string]()
 	fetch := func(value string) func(context.Context) ([]string, error) {
 		return func(context.Context) ([]string, error) { return []string{value}, nil }
 	}
@@ -69,7 +69,7 @@ func TestListCacheKeysAreSeparate(t *testing.T) {
 
 // A write changes the list. The read after it must make a new request.
 func TestListCacheInvalidate(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	var calls atomic.Int32
 	fetch := func(context.Context) ([]int, error) {
 		return []int{int(calls.Add(1))}, nil
@@ -85,7 +85,7 @@ func TestListCacheInvalidate(t *testing.T) {
 // A request that started before a write must not answer a reader that comes
 // after the write.
 func TestListCacheInvalidateDuringRequest(t *testing.T) {
-	cache := newListCache[string]()
+	cache := newListCache[string, string]()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	slow := func(context.Context) ([]string, error) {
@@ -122,7 +122,7 @@ func TestListCacheInvalidateDuringRequest(t *testing.T) {
 
 // An error is not kept. The next reader makes a new request.
 func TestListCacheDoesNotKeepAnError(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	failure := errors.New("list failed")
 	if _, err := cache.get(context.Background(), "zone-1", func(context.Context) ([]int, error) { return nil, failure }); !errors.Is(err, failure) {
 		t.Fatalf("err = %v, want the list error", err)
@@ -134,7 +134,7 @@ func TestListCacheDoesNotKeepAnError(t *testing.T) {
 }
 
 func TestListCacheExpires(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	cache.ttl = 20 * time.Millisecond
 	var calls atomic.Int32
 	fetch := func(context.Context) ([]int, error) { return []int{int(calls.Add(1))}, nil }
@@ -149,7 +149,7 @@ func TestListCacheExpires(t *testing.T) {
 // A request in progress does not expire, however long it takes. The SDK can
 // wait on a 429 answer, and a second request in that time adds load.
 func TestListCacheRequestInProgressDoesNotExpire(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	cache.ttl = 10 * time.Millisecond
 	var calls atomic.Int32
 	started := make(chan struct{})
@@ -181,7 +181,7 @@ func TestListCacheRequestInProgressDoesNotExpire(t *testing.T) {
 
 // A reader that waits stops when its context ends.
 func TestListCacheWaiterStopsWithItsContext(t *testing.T) {
-	cache := newListCache[int]()
+	cache := newListCache[string, int]()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)

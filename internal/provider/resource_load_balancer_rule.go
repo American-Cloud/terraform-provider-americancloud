@@ -125,6 +125,7 @@ func (r *loadBalancerRuleResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 
+	defer loadBalancerRuleLists.invalidate(r.listOf(plan.IpID.ValueString()))
 	var protocol *acsdk.CreateLoadBalancerRuleDtoProtocol
 	if !plan.Protocol.IsNull() && !plan.Protocol.IsUnknown() {
 		p := acsdk.CreateLoadBalancerRuleDtoProtocol(plan.Protocol.ValueString())
@@ -190,7 +191,7 @@ func (r *loadBalancerRuleResource) Read(ctx context.Context, req resource.ReadRe
 	}
 
 	ipID, id := state.IpID.ValueString(), state.ID.ValueString()
-	rule, err := findInPages(ctx,
+	rule, err := findInList(ctx, loadBalancerRuleLists, r.listOf(ipID),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.LoadBalancerRuleResponseDto, error) {
 			list, err := r.client.LoadBalancerRules.ListLoadBalancerRules(ctx, &acsdk.ListLoadBalancerRulesRequest{IpId: ipID, Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -266,6 +267,7 @@ func (r *loadBalancerRuleResource) Update(ctx context.Context, req resource.Upda
 		return
 	}
 
+	defer loadBalancerRuleLists.invalidate(r.listOf(state.IpID.ValueString()))
 	// In-place fields via the platform's LB update (name/algorithm/description
 	// only — everything else is ForceNew and unreachable here).
 	if !plan.Name.Equal(state.Name) || !plan.Algorithm.Equal(state.Algorithm) || !plan.Description.Equal(state.Description) {
@@ -321,6 +323,7 @@ func (r *loadBalancerRuleResource) Delete(ctx context.Context, req resource.Dele
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer loadBalancerRuleLists.invalidate(r.listOf(state.IpID.ValueString()))
 	// A rule whose backends are being expunged in the same destroy can briefly
 	// 409/504 while CloudStack releases them.
 	err := retryTransientDelete(ctx, func(ctx context.Context) error {

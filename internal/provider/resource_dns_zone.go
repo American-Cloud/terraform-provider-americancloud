@@ -66,6 +66,7 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
+	defer dnsZoneLists.invalidate(r.listOf(""))
 	zone, err := r.client.DNSZones.CreateDNSZones(ctx, &acsdk.CreateZoneDto{Name: plan.Name.ValueString()})
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating DNS zone", err.Error())
@@ -108,6 +109,7 @@ func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer dnsZoneLists.invalidate(r.listOf(""))
 	if err := r.client.DNSZones.DeleteDNSZones(ctx, &acsdk.DeleteDNSZonesRequest{ID: state.ID.ValueString()}); err != nil {
 		resp.Diagnostics.AddError("Error deleting DNS zone", err.Error())
 	}
@@ -120,7 +122,7 @@ func (r *dnsZoneResource) ImportState(ctx context.Context, req resource.ImportSt
 // findZoneByID locates a zone by id via list-and-match (there is no GET-by-id
 // endpoint). Returns (nil, nil) when the zone is absent.
 func (r *dnsZoneResource) findZoneByID(ctx context.Context, id string) (*acsdk.ZoneResponseDto, error) {
-	return findInPages(ctx,
+	return findInList(ctx, dnsZoneLists, r.listOf(""),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.ZoneResponseDto, error) {
 			list, err := r.client.DNSZones.ListDNSZones(ctx, &acsdk.ListDNSZonesRequest{Page: &page, PageSize: &pageSize})
 			if err != nil {

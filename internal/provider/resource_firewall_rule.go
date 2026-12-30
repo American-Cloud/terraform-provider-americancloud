@@ -128,6 +128,7 @@ func (r *firewallRuleResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
+	defer firewallRuleLists.invalidate(r.listOf(plan.IpID.ValueString()))
 	// `type` is not sent. The API makes an inbound rule in each case.
 	rule, err := r.client.FirewallRules.CreateFirewallRules(ctx, &acsdk.CreateFirewallRuleDto{
 		IpId:           plan.IpID.ValueString(),
@@ -159,7 +160,7 @@ func (r *firewallRuleResource) Read(ctx context.Context, req resource.ReadReques
 	}
 
 	ipID, id := state.IpID.ValueString(), state.ID.ValueString()
-	rule, err := findInPages(ctx,
+	rule, err := findInList(ctx, firewallRuleLists, r.listOf(ipID),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.FirewallRuleResponseDto, error) {
 			list, err := r.client.FirewallRules.ListFirewallRules(ctx, &acsdk.ListFirewallRulesRequest{IpId: ipID, Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -214,6 +215,7 @@ func (r *firewallRuleResource) Delete(ctx context.Context, req resource.DeleteRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer firewallRuleLists.invalidate(r.listOf(state.IpID.ValueString()))
 	if err := r.client.FirewallRules.DeleteFirewallRules(ctx, &acsdk.DeleteFirewallRulesRequest{RuleID: state.ID.ValueString()}); err != nil {
 		resp.Diagnostics.AddError("Error deleting firewall rule", err.Error())
 	}

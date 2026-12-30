@@ -22,6 +22,12 @@ func (b *baseResource) Configure(_ context.Context, req resource.ConfigureReques
 	b.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
 }
 
+// listOf gives the cache key of the list of one parent. Give an empty parent
+// for a list of the account.
+func (b *baseResource) listOf(parent string) listID {
+	return listID{client: b.client, parent: parent}
+}
+
 // baseDataSource is the data-source analogue of baseResource.
 type baseDataSource struct {
 	client *acclient.Client

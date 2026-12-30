@@ -63,13 +63,11 @@ func (s *dnsStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // newDNSRecordTest gives a record resource that talks to the stub, and a
-// function that makes a state value for a model. The list cache is one for
-// the process, so each test uses its own zone id, and the list of that zone is
-// dropped before and after the test.
-func newDNSRecordTest(t *testing.T, zone string) (*dnsRecordResource, *dnsStub, func(dnsRecordModel) tfsdk.State) {
+// function that makes a state value for a model. Each test has its own
+// client, and the client is a part of the cache key, so the tests do not
+// share a list.
+func newDNSRecordTest(t *testing.T) (*dnsRecordResource, *dnsStub, func(dnsRecordModel) tfsdk.State) {
 	t.Helper()
-	dnsRecordLists.invalidate(zone)
-	t.Cleanup(func() { dnsRecordLists.invalidate(zone) })
 	stub := &dnsStub{}
 	server := httptest.NewServer(stub)
 	t.Cleanup(server.Close)
@@ -122,7 +120,7 @@ func readDNSRecord(t *testing.T, r *dnsRecordResource, st tfsdk.State) resource.
 // one list request.
 func TestDNSRecordReadsShareOneList(t *testing.T) {
 	const zone = "zone-shared-list"
-	r, stub, state := newDNSRecordTest(t, zone)
+	r, stub, state := newDNSRecordTest(t)
 	contents := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.8", "192.0.2.9", "192.0.2.10"}
 	var records []map[string]any
 	for _, content := range contents {
@@ -155,7 +153,7 @@ func TestDNSRecordReadsShareOneList(t *testing.T) {
 // state, not a list from before the change.
 func TestDNSRecordCNAMEDeleteDoesNotUseAnEarlierList(t *testing.T) {
 	const zone = "zone-cname-guard"
-	r, stub, state := newDNSRecordTest(t, zone)
+	r, stub, state := newDNSRecordTest(t)
 	old := state(dnsModel(zone, "mail", "CNAME", "old.example.net"))
 
 	stub.setRecords(apiRecord("mail", "CNAME", "old.example.net"))
@@ -189,7 +187,7 @@ func TestDNSRecordCNAMEDeleteDoesNotUseAnEarlierList(t *testing.T) {
 // make a new list request.
 func TestDNSRecordWriteDropsTheList(t *testing.T) {
 	const zone = "zone-write-drops-list"
-	r, stub, state := newDNSRecordTest(t, zone)
+	r, stub, state := newDNSRecordTest(t)
 	stub.setRecords(apiRecord("www", "A", "192.0.2.1"))
 	first := state(dnsModel(zone, "www", "A", "192.0.2.1"))
 	readDNSRecord(t, r, first)

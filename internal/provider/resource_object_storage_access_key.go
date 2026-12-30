@@ -140,6 +140,7 @@ func (r *objectStorageAccessKeyResource) Create(ctx context.Context, req resourc
 
 	unitID := plan.StorageUnitID.ValueString()
 	label := plan.Label.ValueString()
+	defer objectStorageAccessKeyLists.invalidate(r.listOf(unitID))
 
 	// Record the keys that exist now. If the create runs past its deadline, the new key is the
 	// one that is not in this set.
@@ -253,6 +254,7 @@ func (r *objectStorageAccessKeyResource) Delete(ctx context.Context, req resourc
 	defer cancel()
 
 	unitID, accessKey := state.StorageUnitID.ValueString(), state.AccessKey.ValueString()
+	defer objectStorageAccessKeyLists.invalidate(r.listOf(unitID))
 	err := pollUntil(ctx, func(ctx context.Context) (bool, error) {
 		derr := r.client.ObjectStorage.DeleteAccessKeyObjectStorage(ctx, &acsdk.DeleteAccessKeyObjectStorageRequest{
 			StorageUnitID: unitID,
@@ -319,12 +321,16 @@ func (r *objectStorageAccessKeyResource) listPage(unitID string) func(context.Co
 	}
 }
 
+// listKeys reads the keys of the unit from the API in each call. Create uses it
+// to find the new key, so it must see the present state.
 func (r *objectStorageAccessKeyResource) listKeys(ctx context.Context, unitID string) ([]*acsdk.ObjectStorageAccessKeyDto, error) {
 	return collectPages(ctx, r.listPage(unitID))
 }
 
+// findKey is for Read and import. The keys of one unit that read at the same
+// time share one list.
 func (r *objectStorageAccessKeyResource) findKey(ctx context.Context, unitID, accessKey string) (*acsdk.ObjectStorageAccessKeyDto, error) {
-	return findInPages(ctx, r.listPage(unitID), func(k *acsdk.ObjectStorageAccessKeyDto) bool {
+	return findInList(ctx, objectStorageAccessKeyLists, r.listOf(unitID), r.listPage(unitID), func(k *acsdk.ObjectStorageAccessKeyDto) bool {
 		return k.AccessKey == accessKey
 	})
 }

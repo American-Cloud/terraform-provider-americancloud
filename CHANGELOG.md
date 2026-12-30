@@ -6,6 +6,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-29
+
+### Fixed
+
+- The resources that have no API route for one item now share one list of their parent when
+  Terraform reads them at the same time, as `americancloud_dns_record` does since 0.11.1:
+  `americancloud_dns_zone`, `americancloud_firewall_rule`, `americancloud_port_forwarding_rule`,
+  `americancloud_load_balancer_rule`, `americancloud_ssh_key`, `americancloud_object_storage_unit`
+  and `americancloud_object_storage_access_key`. Before, each resource requested the list for
+  itself, and a plan with many rules on one public IP was slow or failed with `429`.
+
 ## [0.11.1] - 2026-12-29
 
 ### Fixed

@@ -78,6 +78,7 @@ func (r *sshKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	defer sshKeyLists.invalidate(r.listOf(""))
 	key, err := r.client.SSHKeys.CreateSSHKeys(ctx, &acsdk.CreateSSHKeyDto{
 		Name:      plan.Name.ValueString(),
 		PublicKey: stringToPtr(plan.PublicKey),
@@ -104,7 +105,7 @@ func (r *sshKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 
 	name := state.Name.ValueString()
-	item, err := findInPages(ctx,
+	item, err := findInList(ctx, sshKeyLists, r.listOf(""),
 		func(ctx context.Context, page, pageSize int) ([]*acsdk.SSHKeyListItemDto, error) {
 			list, err := r.client.SSHKeys.ListSSHKeys(ctx, &acsdk.ListSSHKeysRequest{Page: &page, PageSize: &pageSize})
 			if err != nil {
@@ -141,6 +142,7 @@ func (r *sshKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	defer sshKeyLists.invalidate(r.listOf(""))
 	if err := r.client.SSHKeys.DeleteSSHKeys(ctx, &acsdk.DeleteSSHKeysRequest{Name: state.Name.ValueString()}); err != nil {
 		resp.Diagnostics.AddError("Error deleting SSH key", err.Error())
 	}
